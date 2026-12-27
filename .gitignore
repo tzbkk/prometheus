@@ -12,7 +12,7 @@ __pycache__/
 .coverage
 *.log
 /db/
-.sisyphus/
+.omo/
 guild1.db
 .venv/
 

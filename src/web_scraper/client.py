@@ -17,6 +17,13 @@ logger = logging.getLogger(__name__)
 
 _BASE = "https://pd.qq.com/qunng/guild/gotrpc/noauth/trpc.qchannel.commreader.ComReader/"
 _CLIENT_APPID = "537246381"
+# EdgeOne (the WAF in front of pd.qq.com) answers non-browser User-Agents with a
+# 200 JS-challenge page instead of the API. Every request must carry one; urllib's
+# default "Python-urllib/x.y" on the POST path is what got the scraper blocked.
+_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/120.0.0.0 Safari/537.36"
+)
 _RETRY_DELAYS = (1.0, 2.0, 4.0)
 _MAX_ATTEMPTS = 3
 
@@ -39,6 +46,7 @@ class QQWebClient:
         self.opener = urllib.request.build_opener(cookie_processor)
 
         self._common_headers = {
+            "User-Agent": _USER_AGENT,
             "x-qq-client-appid": _CLIENT_APPID,
             "Content-Type": "application/json",
             "Referer": f"https://pd.qq.com/g/{self.guild_id}",
@@ -49,7 +57,7 @@ class QQWebClient:
     def _init_session(self) -> None:
         """GET the guild page once to seed the cookie jar."""
         url = f"https://pd.qq.com/g/{self.guild_id}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"})
+        req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
         logger.debug("session init GET %s", url)
         self.opener.open(req, timeout=30).read()
 
@@ -58,11 +66,13 @@ class QQWebClient:
     ) -> dict[str, Any]:
         """POST ``body`` to ``{api_path}`` and return the parsed JSON.
 
-        Retries transient HTTP/URL errors with exponential backoff
-        (1s, 2s, 4s) up to :data:`_MAX_ATTEMPTS` total attempts. A
-        non-zero ``code`` in the response body is logged as a warning
-        but not treated as a transport failure — callers handle partial
-        payloads via defensive defaults.
+        Retries transport failures with exponential backoff (1s, 2s, 4s) up to
+        :data:`_MAX_ATTEMPTS` total attempts. A transport failure is an HTTP/URL
+        error OR a 200 whose body is not JSON (the EdgeOne challenge page).
+        A non-zero ``retcode`` (legacy ``code``) in the response body is logged
+        as a warning and counted in :attr:`gateway_rejects`, but not treated as
+        a transport failure — callers handle partial payloads via defensive
+        defaults.
         """
         url = f"{_BASE}{api_path}"
         # Backend requires the exact field name `uint32_service_type`.
@@ -77,26 +87,32 @@ class QQWebClient:
                 with self.opener.open(req, timeout=30) as resp:
                     raw = resp.read()
                 parsed = json.loads(raw.decode("utf-8"))
-                if parsed.get("code") not in (None, 0):
+            except (urllib.error.HTTPError, urllib.error.URLError) as exc:
+                last_exc = exc
+                detail = str(exc)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                last_exc = exc
+                detail = f"non-JSON body {raw[:120]!r}"
+            else:
+                code = parsed.get("retcode") or parsed.get("code")
+                if code not in (None, 0):
                     self.gateway_rejects += 1
                     logger.warning(
                         "pd.qq.com %s returned code=%s msg=%s",
                         api_path,
-                        parsed.get("code"),
-                        parsed.get("msg"),
+                        code,
+                        parsed.get("message") or parsed.get("msg"),
                     )
                 return parsed
-            except (urllib.error.HTTPError, urllib.error.URLError) as exc:
-                last_exc = exc
-                logger.warning(
-                    "HTTP error on %s (attempt %d/%d): %s",
-                    api_path,
-                    attempt,
-                    _MAX_ATTEMPTS,
-                    exc,
-                )
-                if attempt < _MAX_ATTEMPTS:
-                    time.sleep(_RETRY_DELAYS[attempt - 1])
+            logger.warning(
+                "pd.qq.com %s attempt %d/%d failed: %s",
+                api_path,
+                attempt,
+                _MAX_ATTEMPTS,
+                detail,
+            )
+            if attempt < _MAX_ATTEMPTS:
+                time.sleep(_RETRY_DELAYS[attempt - 1])
 
         assert last_exc is not None
         raise last_exc

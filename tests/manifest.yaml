@@ -823,3 +823,27 @@ mandates:
     asserts: archive 全景逐月可用日与 stats 同形——备份发现面一致
     implements: 全景/ stats 共享 _month_line 格式器
     pillar: behavior
+  - id: MD-162
+    suite: web_scraper/client_post
+    name: post_carries_same_browser_user_agent_as_session_get
+    asserts: 真实 __init__ 路径下 GET 种 cookie 与每个 POST 携带同一 Mozilla UA（EdgeOne 对 Python-urllib 返回 200 挑战页）；成功信封不计 gateway_rejects
+    implements: EdgeOne WAF 协议面 · src/web_scraper/client.py _USER_AGENT 接入 _common_headers
+    pillar: behavior
+  - id: MD-163
+    suite: web_scraper/client_post
+    name: non_json_200_body_is_retried_then_raised
+    asserts: 200 + text/html 挑战页 → 与 HTTP 错误同一重试路径（3 次尝试、退避 1s/2s、逐次 WARNING 含响应体片段）→ 耗尽后 re-raise
+    implements: 200 非 JSON 体 = 传输失败 · client.py _post except (JSONDecodeError, UnicodeDecodeError) 分支
+    pillar: behavior
+  - id: MD-164
+    suite: web_scraper/client_post
+    name: non_json_200_body_recovers_on_retry
+    asserts: 首个挑战页后重试拿到合法 JSON → 返回解析数据（2 次尝试、单次退避），瞬时 WAF 挑战不致周期失败
+    implements: 重试路径的成功出口 · client.py _post 循环 except 后继续 + else 返回
+    pillar: behavior
+  - id: MD-165
+    suite: web_scraper/client_post
+    name: retcode_error_envelope_counts_as_gateway_reject
+    asserts: 线上真实信封 {retcode:10006, message, error:{code}} → gateway_rejects +1 且 WARNING 含 code 与 message；安全默认值照常返回
+    implements: 僵尸绿灯防线（client 侧）· client.py _post retcode 优先、code 兜底——登录态非法不再与"无新帖"不可区分
+    pillar: behavior

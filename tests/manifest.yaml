@@ -847,3 +847,15 @@ mandates:
     asserts: 线上真实信封 {retcode:10006, message, error:{code}} → gateway_rejects +1 且 WARNING 含 code 与 message；安全默认值照常返回
     implements: 僵尸绿灯防线（client 侧）· client.py _post retcode 优先、code 兜底——登录态非法不再与"无新帖"不可区分
     pillar: behavior
+  - id: MD-166
+    suite: web_scraper/client_post
+    name: item_gone_comment_code_is_not_a_gateway_reject
+    asserts: GetFeedComments + 10014（单帖已删，真实空页）→ gateway_rejects 不增、无 WARNING、DEBUG 可见
+    implements: 僵尸绿灯防线的信噪比 · client.py _ITEM_GONE（按端点限定的单条目已删豁免）
+    pillar: behavior
+  - id: MD-167
+    suite: web_scraper/client_post
+    name: item_gone_code_on_feed_listing_still_counts_as_reject
+    asserts: 同一 10014 出现在 GetGuildFeeds → 照常计入 gateway_rejects 并打 WARNING（豁免按端点限定，不外溢到列表面）
+    implements: 豁免不外溢 · client.py _ITEM_GONE 以 (api_path, code) 为键
+    pillar: behavior

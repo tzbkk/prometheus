@@ -26,6 +26,10 @@ _USER_AGENT = (
 )
 _RETRY_DELAYS = (1.0, 2.0, 4.0)
 _MAX_ATTEMPTS = 3
+# (api_path, code) answers that describe ONE item, not the gateway: the backend
+# was asked about a feed that no longer exists, so the empty page is truthful
+# and must not trip the lock alarm. The same code on any other path still counts.
+_ITEM_GONE = frozenset({("GetFeedComments", 10014)})  # "[backend] 呀来晚了，数据已被删除"
 
 
 class QQWebClient:
@@ -72,7 +76,8 @@ class QQWebClient:
         A non-zero ``retcode`` (legacy ``code``) in the response body is logged
         as a warning and counted in :attr:`gateway_rejects`, but not treated as
         a transport failure — callers handle partial payloads via defensive
-        defaults.
+        defaults. The one exception is :data:`_ITEM_GONE`: a per-item "gone"
+        answer is the truthful empty page, logged at debug and not counted.
         """
         url = f"{_BASE}{api_path}"
         # Backend requires the exact field name `uint32_service_type`.
@@ -95,7 +100,14 @@ class QQWebClient:
                 detail = f"non-JSON body {raw[:120]!r}"
             else:
                 code = parsed.get("retcode") or parsed.get("code")
-                if code not in (None, 0):
+                if (api_path, code) in _ITEM_GONE:
+                    logger.debug(
+                        "pd.qq.com %s item gone code=%s msg=%s",
+                        api_path,
+                        code,
+                        parsed.get("message") or parsed.get("msg"),
+                    )
+                elif code not in (None, 0):
                     self.gateway_rejects += 1
                     logger.warning(
                         "pd.qq.com %s returned code=%s msg=%s",

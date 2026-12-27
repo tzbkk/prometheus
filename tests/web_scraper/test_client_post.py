@@ -29,6 +29,13 @@ CHALLENGE_HTML: Final = (
 FEEDS_PAGE: Final = json.dumps(
     {"message": "", "data": {"vecFeed": [{"id": "B_1"}], "feedAttchInfo": "", "isFinish": False}}
 ).encode("utf-8")
+ITEM_GONE_ENVELOPE: Final = json.dumps(
+    {
+        "retcode": 10014,
+        "message": "[backend] 呀来晚了，数据已被删除",
+        "error": {"message": "[backend] 呀来晚了，数据已被删除", "code": 10014},
+    }
+).encode("utf-8")
 
 
 class _Resp(io.BytesIO):
@@ -124,3 +131,27 @@ def test_retcode_error_envelope_counts_as_gateway_reject(make_client, caplog):
     assert len(warned) == 1
     assert "10006" in warned[0] and "登录态非法" in warned[0]
     assert (vec_feed, attach, finish) == ([], "", False)
+
+
+def test_item_gone_comment_code_is_not_a_gateway_reject(make_client, caplog):
+    """MD-166：GetFeedComments + 10014（单帖已删，真实空页）→ 不计 gateway_rejects、无 WARNING、DEBUG 可见。"""
+    h = make_client([ITEM_GONE_ENVELOPE])
+    with caplog.at_level(logging.DEBUG, logger="src.web_scraper.client"):
+        h.client.get_feed_comments("B_gone")
+
+    assert h.client.gateway_rejects == 0
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+    debugged = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert any("10014" in message for message in debugged)
+
+
+def test_item_gone_code_on_feed_listing_still_counts_as_reject(make_client, caplog):
+    """MD-167：同一 10014 出现在 GetGuildFeeds → 照常计入 gateway_rejects 并打 WARNING（豁免按端点限定）。"""
+    h = make_client([ITEM_GONE_ENVELOPE])
+    with caplog.at_level(logging.WARNING, logger="src.web_scraper.client"):
+        h.client.get_feeds()
+
+    assert h.client.gateway_rejects == 1
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 1
+    assert "10014" in warned[0]
